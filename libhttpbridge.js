@@ -32,6 +32,16 @@ function log(method, url, result) {
 }
 
 export const httpBridgeNatives = {
+  /* Settings the Java side asks for: 'mtap' = keypad (multi-tap) typing, automatic on small keypad screens */
+  async Java_pl_zb3_freej2me_bridge_http_HttpBridge_pref(lib, key) {
+    try {
+      const v = localStorage.getItem('j2me.' + key);
+      if (v === 'on' || v === 'off') return v;
+      if (key === 'mtap') return Math.min(screen.width || 999, innerWidth || 999) <= 360 ? 'on' : 'off';
+    } catch (e) {}
+    return 'off';
+  },
+
   async Java_pl_zb3_freej2me_bridge_http_HttpBridge_request(lib, method, url, headers, body) {
     if (method === 'UNSUPPORTED') { log('OPEN', url, 'connection type not supported'); return fail('Unsupported connection type'); }
     log(method, url, 'started');

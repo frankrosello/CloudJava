@@ -5,7 +5,7 @@
 ## CloudJava for CloudPhone
 
 <p>
-  <img alt="Version 2.0.1" src="https://img.shields.io/badge/version-2.0.1-1f9d55">
+  <img alt="Version 2.0.2" src="https://img.shields.io/badge/version-2.0.2-1f9d55">
   <img alt="Platform CloudPhone" src="https://img.shields.io/badge/platform-CloudPhone-0a84ff">
   <img alt="Android, iOS, desktop" src="https://img.shields.io/badge/works%20on-Android%20%7C%20iPhone%20%7C%20iPad%20%7C%20desktop-555">
   <img alt="Installable PWA" src="https://img.shields.io/badge/PWA-installable-5a0fc8?logo=pwa&logoColor=white">
@@ -16,13 +16,13 @@
 
 **CloudJava** runs classic Java ME (J2ME) `.jar` apps and games in your browser. It is built for CloudPhone feature phones (240x320 and 128x160 screens) and also works on modern phones, tablets and computers. Your apps, settings and saves stay in your browser.
 
-Version 2.0.1 - Developer: Tasmon Islam
+Version 2.0.2 - Developer: Tasmon Islam
 
 ## Add to CloudPhone
 1. Go to [CloudPhone Developer Page](https://www.cloudfone.com/my).  
 2. Select **Add Widget**.  
 3. Paste this Start URL:  
-   `https://cloudjava.vercel.app`  
+   `https://tasmon.github.io/CloudJava/`  
 4. Upload icons if required (`icon.png` is included).  
 5. Save and refresh - **CloudJava** will appear on your CloudPhone. 
 
@@ -53,6 +53,8 @@ Once installed it opens like a normal app, with its own icon.
 | In an app | Arrows, OK, 0-9, `*`, `#` | As on the phone (2 up, 8 down, 4 left, 6 right, 5 fire) |
 | In an app | Left key tap / hold | Left soft key / emulator menu (settings, exit) |
 | In an app | Right key | Right soft key |
+
+**Typing text** (like a web address) works like a phone: 2-9 type letters (press repeatedly), 1 punctuation, 0 space, `*` symbols, `#` switches abc / Abc / ABC / 123, and the right key deletes.
 
 If keys feel wrong, open the emulator menu and set **Phone type** to **Standard**.
 
