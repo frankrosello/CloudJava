@@ -1,6 +1,6 @@
 /* CloudJava service worker: makes the app installable (PWA) and fast to reopen.
    Range requests (used by the Java engine) and /api/ calls are never touched. */
-const VERSION = 'cloudjava-2.0.2';
+const VERSION = 'cloudjava-2.0.3';
 const CORE = ['./', 'index.html', 'home.css', 'home.js', 'icon.png', 'icon-192.png', 'manifest.webmanifest'];
 
 self.addEventListener('install', e => {

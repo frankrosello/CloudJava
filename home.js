@@ -1,7 +1,7 @@
 /* Fast launcher: renders instantly from the browser-side library cache; the JVM only boots inside run.html */
 (function () {
   'use strict';
-  var KG = 'j2me.games', KP = 'j2me.prefs', ver = '2.0.2';
+  var KG = 'j2me.games', KP = 'j2me.prefs', ver = '2.0.3';
   var prefs = { theme: 'dark', touch: 'auto' };
   try { var p = JSON.parse(localStorage.getItem(KP) || '{}'); for (var k in p) prefs[k] = p[k]; } catch (e) {}
   var games = null;
@@ -17,8 +17,6 @@
   }
   function exitApp() { try { window.close(); } catch (e) {} setTimeout(function () { if (history.length > 1) history.back(); }, 300); }
   function soundOn() { try { return localStorage.getItem('j2me.sound') === 'on'; } catch (e) { return false; } }
-  function mtapPref() { try { var v = localStorage.getItem('j2me.mtap'); return v === 'on' || v === 'off' ? v : 'auto'; } catch (e) { return 'auto'; } }
-  function mtapLabel() { var v = mtapPref(); return v === 'auto' ? 'auto (on for small keypad screens)' : v; }
   function save() { try { localStorage.setItem(KP, JSON.stringify(prefs)); } catch (e) {} }
   function esc(t) { return String(t).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
   function theme() { document.body.setAttribute('data-theme', prefs.theme); }
@@ -59,7 +57,6 @@
       draw('Settings', [
         { l: 'Theme', s: prefs.theme, fn: function () { prefs.theme = cycle(['dark', 'light', 'green'], prefs.theme); save(); theme(); V.settings(); } },
         { l: 'Touch keypad in apps', s: prefs.touch, fn: function () { prefs.touch = cycle(['auto', 'on', 'off'], prefs.touch); save(); V.settings(); } },
-        { l: 'Keypad typing (T9)', s: mtapLabel(), fn: function () { var v = mtapPref(); try { if (v === 'auto') localStorage.setItem('j2me.mtap', 'on'); else if (v === 'on') localStorage.setItem('j2me.mtap', 'off'); else localStorage.removeItem('j2me.mtap'); } catch (e) {} V.settings(); } },
         { l: 'Sound in apps', s: soundOn() ? 'on (may stall CloudPhone)' : 'off (recommended)', fn: function () { try { localStorage.setItem('j2me.sound', soundOn() ? 'off' : 'on'); } catch (e) {} V.settings(); } },
         { l: 'Refresh library', s: 'Rescan (loads Java engine)', fn: function () { try { localStorage.removeItem(KG); sessionStorage.removeItem('j2me.sync'); } catch (e) {} nav('manage.html?sync=1'); } },
         { l: 'Test network', s: 'Check the online relay', fn: function () { go('nettest'); } },
@@ -71,7 +68,6 @@
         '<b>Run</b>Tap an app or press OK.' +
         '<b>Manage</b>Menu, then Manage apps. Tap an app\'s name for Settings, Delete data or Uninstall.' +
         '<b>Keys in an app</b>Arrows and OK as on the phone. 2 up, 8 down, 4 left, 6 right, 5 fire. * and # work. Left key: tap = left soft key, hold = emulator menu (settings, exit). Right key = right soft key.' +
-        '<b>Typing</b>In text fields: 2 to 9 type letters (press repeatedly), 1 punctuation, 0 space, * symbols, # switches abc / Abc / ABC / 123. The right key deletes when there is text.' +
         '<b>Touch</b>Touch devices get an on-screen keypad.' +
         '<b>Network</b>Apps can go online (web requests only) when CloudJava is hosted with its relay, for example on Vercel. Raw sockets are not supported.' +
         '<b>Install CloudJava</b>Use your browser\'s Install app option (Android, desktop) or Share, then Add to Home Screen (iPhone, iPad).' +
@@ -97,7 +93,7 @@
     },
     netlog: function () {
       var a = []; try { a = JSON.parse(localStorage.getItem('j2me.netlog') || '[]'); } catch (e) {}
-      draw('Network log', [{ t: a.length ? a.slice().reverse().map(esc).join('<br><br>') : 'No requests yet. Run an app that goes online, then look here.' }]); keys('', 'Back');
+      draw('Network log', [{ l: 'Clear log', s: a.length + (a.length === 1 ? ' entry' : ' entries'), fn: function () { try { localStorage.removeItem('j2me.netlog'); } catch (e) {} V.netlog(); } }, { t: a.length ? a.slice().reverse().map(esc).join('<br><br>') : 'No requests yet. Run an app that goes online, then look here.' }]); keys('Clear', 'Back');
     },
     about: function () { draw('About', [{ t: '<b>CloudJava</b>Version - ' + ver + '<br>Developer - Tasmon Islam<br>Contact - tasmon@outlook.com<br>Engine - freej2me-web by zb3 (GPLv3), based on FreeJ2ME<br>Java runtime - CheerpJ' }]); keys('', 'Back'); }
   };
@@ -108,11 +104,11 @@
     sel = 0; depth = (e.state && e.state.d) || 0; view = (e.state && e.state.v) || 'home'; V[view]();
   });
   function pickRow() { if (rows[sel]) rows[sel].fn(); }
-  function move(d) { if (!rows.length) { app.scrollTop += d * 48; return; } sel = (sel + d + rows.length) % rows.length; V[view](); }
+  function move(d) { if (rows.length <= 1) { app.scrollTop += d * 48; return; } sel = (sel + d + rows.length) % rows.length; V[view](); }
 
   app.addEventListener('pointerdown', function (e) { touched = e.pointerType === 'touch'; });
   app.addEventListener('click', function (e) { var it = e.target.closest('.item'); if (it) { sel = +it.getAttribute('data-i'); pickRow(); } });
-  L.addEventListener('click', function () { if (view === 'home') go('menu'); else if (view === 'menu' || view === 'settings') pickRow(); });
+  L.addEventListener('click', function () { if (view === 'home') go('menu'); else if (view === 'menu' || view === 'settings' || view === 'netlog') pickRow(); });
   R.addEventListener('click', function () { if (view === 'home') exitApp(); else history.back(); });
   window.addEventListener('keydown', function (e) {
     if (e.key === 'Escape') { e.preventDefault(); L.click(); }
