@@ -16,7 +16,7 @@
     else location.replace(u);
   }
   function exitApp() { try { window.close(); } catch (e) {} setTimeout(function () { if (history.length > 1) history.back(); }, 300); }
-  function soundOn() { try { return localStorage.getItem('j2me.sound') === 'on'; } catch (e) { return false; } }
+  function soundOn() { try { return localStorage.getItem('j2me.sound.v2') !== 'off'; } catch (e) { return false; } }
   function save() { try { localStorage.setItem(KP, JSON.stringify(prefs)); } catch (e) {} }
   function esc(t) { return String(t).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
   function theme() { document.body.setAttribute('data-theme', prefs.theme); }
@@ -57,7 +57,7 @@
       draw('Settings', [
         { l: 'Theme', s: prefs.theme, fn: function () { prefs.theme = cycle(['dark', 'light', 'green'], prefs.theme); save(); theme(); V.settings(); } },
         { l: 'Touch keypad in apps', s: prefs.touch, fn: function () { prefs.touch = cycle(['auto', 'on', 'off'], prefs.touch); save(); V.settings(); } },
-        { l: 'Sound in apps', s: soundOn() ? 'on (native audio)' : 'off', fn: function () { try { localStorage.setItem('j2me.sound', soundOn() ? 'off' : 'on'); } catch (e) {} V.settings(); } },
+        { l: 'Sound in apps', s: soundOn() ? 'on (native audio)' : 'off', fn: function () { try { localStorage.setItem('j2me.sound.v2', soundOn() ? 'off' : 'on'); } catch (e) {} V.settings(); } },
         { l: 'Refresh library', s: 'Rescan (loads Java engine)', fn: function () { try { localStorage.removeItem(KG); sessionStorage.removeItem('j2me.sync'); } catch (e) {} nav('manage.html?sync=1'); } },
         { l: 'Test network', s: 'Check the online relay', fn: function () { go('nettest'); } },
         { l: 'Network log', s: 'Last requests from apps', fn: function () { go('netlog'); } }
