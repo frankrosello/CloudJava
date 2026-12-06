@@ -5,9 +5,9 @@ export const cloudPhone = () => typeof navigator.hasFeature === 'function' || !!
 let audioSupported = true;
 export async function detectAudio() {
     if (typeof navigator.hasFeature !== 'function') return;
-    try { audioSupported = await Promise.race([navigator.hasFeature('AudioPlay'), new Promise(resolve => setTimeout(() => resolve(true), 1500))]); } catch (_) {}
+    try { audioSupported = (await Promise.race([navigator.hasFeature('AudioPlay'), new Promise(resolve => setTimeout(() => resolve(true), 1500))])) !== false; } catch (_) {}
 }
-export const soundOn = () => { try { return audioSupported && localStorage.getItem('j2me.sound') === 'on'; } catch (e) { return false; } };
+export const soundOn = () => { try { return audioSupported && localStorage.getItem('j2me.sound.v2') !== 'off'; } catch (e) { return false; } };
 function deadline(p, ms) {
     let timer;
     return Promise.race([p, new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('Media timeout')), ms); })]).finally(() => clearTimeout(timer));
