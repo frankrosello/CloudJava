@@ -484,7 +484,7 @@
     <main id="main" style="display: none">
       <div class="header">
         <h1>Add apps</h1>
-        <p class="cp-hint">Choose one or more app files (.jar) from your phone. They install into this browser; you can change settings later in Manage apps.</p>
+        <p class="cp-hint">Install a JAR from a URL or choose app files from your phone. They install into this browser; you can change settings later in Manage apps.</p>
         
       </div>
       <h2 id="installed-title">Installed apps</h2>
@@ -502,6 +502,12 @@
         <button id="clear-current" class="btn btn-outline">Clear</button>
       </div>
       <div id="file-input-step">
+<div class="form-group">
+<label for="jar-url">Install from URL</label>
+<input id="jar-url" type="url" placeholder="https://example.com/app.jar" style="width:100%;padding:8px" autocomplete="off">
+<button id="jar-url-install" type="button" class="btn btn-primary" style="width:100%;margin-top:6px">Install JAR</button>
+<p id="jar-url-status" role="status" aria-live="polite"></p>
+</div>
         <div class="form-group">
           <label for="game-file-input">Select JAR files</label>
           <input type="file" id="game-file-input" multiple accept=".jar" />
@@ -746,5 +752,33 @@
     <script src="https://cjrtnc.leaningtech.com/20260317_2978/loader.js"></script>
     <script type="module" src="launcher.js"></script>
   <script src="cloudphone.js"></script>
+<script>
+(function(){
+var input=document.getElementById('jar-url'), button=document.getElementById('jar-url-install'), status=document.getElementById('jar-url-status');
+button.onclick=async function(){
+if(window.cpQueue || button.disabled)return;
+try{
+var url=new URL(input.value.trim());
+if(url.protocol!=='https:' && url.protocol!=='http:')throw new Error('Enter an HTTP or HTTPS JAR URL.');
+if(typeof window.cpInstallFiles!=='function')throw new Error('Java engine is not ready.');
+button.disabled=true; status.textContent='Downloading...';
+var response=await fetch(url.href,{credentials:'omit',referrerPolicy:'no-referrer'});
+if(!response.ok)throw new Error('Download failed: HTTP '+response.status);
+var max=3*1024*1024;
+if(Number(response.headers.get('content-length'))>max)throw new Error('JAR exceeds 3 MB.');
+var reader=response.body.getReader(), chunks=[], length=0;
+while(true){var part=await reader.read();if(part.done)break;length+=part.value.length;if(length>max){await reader.cancel();throw new Error('JAR exceeds 3 MB.');}chunks.push(part.value);}
+var bytes=new Uint8Array(length), offset=0;chunks.forEach(function(c){bytes.set(c,offset);offset+=c.length;});
+if(bytes[0]!==80||bytes[1]!==75||bytes[2]!==3||bytes[3]!==4)throw new Error('URL did not return a JAR archive.');
+var name=url.pathname.split('/').pop()||'download.jar';if(!/\.jar$/i.test(name))name+=' .jar';
+if(window.cpQueue)throw new Error('Another installation is running.');
+status.textContent='Installing...';
+await window.cpInstallFiles([{name:name,read:function(){return Promise.resolve(bytes.buffer);}}]);
+}catch(e){status.textContent=(e.message||String(e))+' If the server blocks cross-origin downloads, use a CORS-enabled JAR host.';}
+finally{button.disabled=false;}
+};
+input.addEventListener('keydown',function(e){if(e.key==='Enter'){e.preventDefault();button.click();}});
+})();
+</script>
 </body>
 </html>
