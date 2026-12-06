@@ -4,7 +4,7 @@ export default {
     },
     async Java_pl_zb3_freej2me_bridge_media_MidiBridge_midiSetSequence(lib, player, sequence) {
         if (sequence) {
-            await player.setSequence(sequence.buffer);
+            await player.setSequence(sequence.buffer.slice(sequence.byteOffset || 0, (sequence.byteOffset || 0) + sequence.byteLength));
             return player.duration;
         }
         return -1;
