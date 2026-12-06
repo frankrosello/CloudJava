@@ -1,0 +1,5 @@
+const KEY="j2me.audio.log";
+export function audioLog(message){try{const rows=JSON.parse(localStorage.getItem(KEY)||"[]");rows.push(new Date().toLocaleTimeString()+" "+String(message).slice(0,200));localStorage.setItem(KEY,JSON.stringify(rows.slice(-24)));}catch(_){}}
+export function watchAudio(el,label){for(const event of ["playing","ended","error","stalled"])el.addEventListener(event,()=>audioLog(label+" "+event+(event==="error"?" code="+(el.error?.code||"?"):"")));}
+export function onKeypad(callback){const events=["keydown","click","touchend","pointerdown"];let active=true;function cancel(){if(!active)return;active=false;for(const event of events)document.removeEventListener(event,run,true);}function run(e){if(e.isTrusted===false)return;cancel();callback();}for(const event of events)document.addEventListener(event,run,true);return cancel;}
+export function attachAudio(el){el.controls=false;el.playsInline=true;el.preload="auto";el.style.cssText="position:fixed;width:1px;height:1px;left:0;bottom:0;opacity:0;pointer-events:none;";document.body.appendChild(el);return el;}
