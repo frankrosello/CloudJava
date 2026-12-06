@@ -1,9 +1,17 @@
 import { transcode } from "./transcode.js"
 
-/* Sound is OFF by default: CloudPhone's cloud browser cannot play it, and the hidden <video>
-   element used for every sound clip triggers its "video loading" screen and stalls the game.
-   Off = games get silent stand-in players that still report playback and end-of-media. */
-export const soundOn = () => { try { return localStorage.getItem('j2me.sound') === 'on'; } catch (e) { return false; } };
+/* CloudPhone supports native HTMLAudioElement and Blob URLs, not Web Audio. */
+export const cloudPhone = () => typeof navigator.hasFeature === 'function' || !!navigator.volumeManager || /CloudPhone|Puffin/i.test(navigator.userAgent);
+let audioSupported = true;
+export async function detectAudio() {
+    if (typeof navigator.hasFeature !== 'function') return;
+    try { audioSupported = await Promise.race([navigator.hasFeature('AudioPlay'), new Promise(resolve => setTimeout(() => resolve(true), 1500))]); } catch (_) {}
+}
+export const soundOn = () => { try { return audioSupported && localStorage.getItem('j2me.sound') === 'on'; } catch (e) { return false; } };
+function deadline(p, ms) {
+    let timer;
+    return Promise.race([p, new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('Media timeout')), ms); })]).finally(() => clearTimeout(timer));
+}
 
 function makeFakeMedia() {
     const el = new EventTarget();
@@ -21,7 +29,7 @@ export function makeSilentMidi() {
     p.play = () => { clearTimeout(t); if (!looping) t = setTimeout(() => p.dispatchEvent(new Event('end-of-media')), 300); };
     p.loop = n => { looping = !!n; };
     p.stop = () => clearTimeout(t);
-    p.shortEvent = () => {}; p.seek = () => {}; p.close = () => {};
+    p.shortEvent = () => {}; p.seek = () => {}; p.close = () => clearTimeout(t);
     p.getPosition = async () => 0;
     return p;
 }
@@ -108,7 +116,15 @@ export class MediaPlayer extends EventTarget {
 
         // Create a MediaSource and a hidden video element.
 
-        this.mediaElement = soundOn() ? document.createElement("video") : makeFakeMedia();
+        this.nativeAudio = cloudPhone();
+        this.silent = !soundOn();
+        this.closed = false;
+        this.mediaElement = this.silent ? makeFakeMedia() : document.createElement(this.nativeAudio ? "audio" : "video");
+        if (!this.silent) {
+            this.mediaElement.preload = "metadata";
+            this.mediaElement.playsInline = true;
+            this.mediaElement.setAttribute("x-puffin-playsinline", "");
+        }
         this.mediaElement.controls = true;
         // Hide video element by default (only audio will be played).
         this.mediaElement.style.display = "none";
@@ -147,49 +163,65 @@ export class MediaPlayer extends EventTarget {
         // that detaches it
     }
 
-    // this returns a boolean, doesn't throw
+    // Use real HTML audio for CloudPhone. Any failed media load becomes silent
+    // rather than throwing through the Java bridge or waiting indefinitely.
+    fallback(reason) {
+        if (this.closed || this.silent) return;
+        console.warn("Audio fallback", reason);
+        const old = this.mediaElement;
+        try { old.pause(); old.removeAttribute("src"); old.load(); } catch (_) {}
+        if (this.objectUrl) URL.revokeObjectURL(this.objectUrl);
+        this.objectUrl = null;
+        this.constructor._finalizer?.unregister(this);
+        const fake = makeFakeMedia();
+        fake.loop = old.loop;
+        fake.volume = old.volume;
+        fake.addEventListener("ended", () => this.dispatchEvent(new Event("end-of-media")));
+        this.mediaElement = fake;
+        this.silent = true;
+        this.stopFrameDisplay();
+    }
     async load(buffer, contentType = null) {
-        if (!soundOn()) return true;
-        let blob = null;
-        let ti = buffer.byteLength;
-
-        if (mp3Types.includes(contentType)) {
-            blob = new Blob([buffer], { type: "audio/mp3" });
-        } else {
-            const transcoded = await transcode(buffer);
-            if (transcoded) {
-                blob = new Blob([transcoded], { type: "video/mp4" });
+        if (this.silent) return true;
+        if (this.closed) return false;
+        try {
+            const type = String(contentType || "").toLowerCase().split(";")[0].trim();
+            const aliases = {"audio/mp3":"audio/mpeg","audio/x-wav":"audio/wav","audio/wave":"audio/wav","audio/x-mpeg":"audio/mpeg","audio/mpeg3":"audio/mpeg"};
+            const mime = aliases[type] || (mp3Types.includes(type) ? "audio/mpeg" : type);
+            let blob;
+            if (mime.startsWith("audio/") && this.mediaElement.canPlayType(mime)) {
+                blob = new Blob([buffer], {type:mime});
+            } else {
+                const transcoded = await deadline(transcode(buffer.slice(0)), 12000);
+                if (!transcoded) throw new Error("Unsupported media format");
+                blob = new Blob([transcoded], {type:this.nativeAudio ? "audio/mp4" : "video/mp4"});
             }
-        }
-
-        if (blob) {
-            const mediaElement = this.mediaElement;
-            const promise =  new Promise(resolve => {
-                const hander = e => {
-                    mediaElement.removeEventListener('loadedmetadata', hander);
-                    mediaElement.removeEventListener('error', hander);
-
-                    resolve(e.type === 'loadedmetadata');
-                };
-
-                mediaElement.addEventListener('loadedmetadata', hander);
-                mediaElement.addEventListener('error', hander);
+            if (this.closed) return false;
+            if (this.objectUrl) URL.revokeObjectURL(this.objectUrl);
+            this.constructor._finalizer?.unregister(this);
+            const el = this.mediaElement;
+            let cleanup;
+            const ready = new Promise((resolve,reject) => {
+                const loaded = () => resolve(true);
+                const error = () => reject(new Error("Media decoding failed"));
+                cleanup = () => {el.removeEventListener("loadedmetadata",loaded);el.removeEventListener("error",error);};
+                el.addEventListener("loadedmetadata",loaded);
+                el.addEventListener("error",error);
             });
-
             this.objectUrl = URL.createObjectURL(blob);
-            this.constructor._finalizer.register(this, this.objectUrl, this);
-            this.mediaElement.src = this.objectUrl;
-
-            return await promise;
-        } else {
-            return false;
+            this.constructor._finalizer?.register(this,this.objectUrl,this);
+            try {el.src = this.objectUrl; await deadline(ready,8000);} finally {cleanup();}
+            return !this.closed;
+        } catch (e) {
+            if (this.closed) return false;
+            this.fallback(e);
+            return true;
         }
     }
 
-
     maybeSetupFrameDisplay() {
         const isPlaying = !this.mediaElement.paused && this.mediaElement.readyState > 2;
-        if (isPlaying && this.videoCtx) {
+        if (!this.nativeAudio && !this.silent && isPlaying && this.videoCtx) {
             this._drawVideoFrame();
         }
     }
@@ -241,21 +273,22 @@ export class MediaPlayer extends EventTarget {
     }
 
     async play() {
+        if (this.closed) return;
         try {
-            await this.mediaElement.play();
-        } catch(e) {
-            if (e.name == 'NotAllowedError') {
-                console.log('playing muted');
-                this.mediaElement.muted = true;
-                unlockMediaElement(this.mediaElement);
-
-                // might be.. interrupted
+            await deadline(Promise.resolve(this.mediaElement.play()), 5000);
+        } catch (e) {
+            if (this.closed) return;
+            if (e.name === "NotAllowedError") {
                 try {
-                    await this.mediaElement.play();
-                } catch (e) {}
+                    this.mediaElement.muted = true;
+                    unlockMediaElement(this.mediaElement);
+                    await deadline(Promise.resolve(this.mediaElement.play()), 5000);
+                    return;
+                } catch (_) {}
             }
+            this.fallback(e);
+            await this.mediaElement.play();
         }
-
     }
 
     pause() {
@@ -264,7 +297,7 @@ export class MediaPlayer extends EventTarget {
 
     stop() {
         this.pause();
-        this.mediaElement.currentTime = 0;
+        try { this.mediaElement.currentTime = 0; } catch (_) {}
     }
 
     get volume() {
@@ -272,7 +305,7 @@ export class MediaPlayer extends EventTarget {
     }
 
     set volume(v) {
-        this.mediaElement.volume = v;
+        try { this.mediaElement.volume = Math.max(0,Math.min(1,Number(v)||0)); } catch (_) {}
     }
 
     get duration() {
@@ -292,7 +325,7 @@ export class MediaPlayer extends EventTarget {
     }
 
     seek(time) {
-        this.mediaElement.currentTime = time;
+        if (Number.isFinite(time)) { try { this.mediaElement.currentTime = Math.max(0,time); } catch (_) {} }
     }
 
 
@@ -317,10 +350,12 @@ export class MediaPlayer extends EventTarget {
     }
 
     close() {
-        if (this.objectUrl) {
-            URL.revokeObjectURL(this.objectUrl);
-        }
-        this.constructor._finalizer.unregister(this);
+        this.closed = true;
+        this.stopFrameDisplay();
+        try { this.mediaElement.pause(); this.mediaElement.removeAttribute?.("src"); this.mediaElement.load?.(); } catch (_) {}
+        if (this.objectUrl) URL.revokeObjectURL(this.objectUrl);
+        this.objectUrl = null;
+        this.constructor._finalizer?.unregister(this);
     }
 
     async getSnapshot(type) {
