@@ -1,3 +1,5 @@
+import {transcode} from "./transcode.js";
+import {audioLog,watchAudio,onKeypad,attachAudio} from "./audio-diagnostics.js";
 import {renderMidi} from "./midi-synth.js";
 // Cache exact MIDI bytes (collision-checked) and bounded rendered audio blobs.
 const cache=[], inflight=new Map();let cacheBytes=0,worker=null,nextId=0;const pending=new Map();
@@ -35,30 +37,39 @@ async function cachedRender(buffer){
 }
 export class NativeMidiPlayer extends EventTarget{
  constructor(){
-   super();this.audio=document.createElement("audio");this.audio.preload="auto";this.audio.playsInline=true;this.audio.setAttribute("x-puffin-playsinline","");
+   super();this.audio=attachAudio(document.createElement("audio"));watchAudio(this.audio,"MIDI");this.audio.preload="auto";this.audio.playsInline=true;this.audio.setAttribute("x-puffin-playsinline","");
    this.duration=0;this.url=null;this.times=0;this.left=0;this.playing=false;this.generation=0;this.sequenceId=0;
    this.audio.addEventListener("ended",()=>{if(!this.playing)return;if(this.left===-1||this.left>0){if(this.left>0)this.left--;try{this.audio.currentTime=0;}catch(_){}this.start();}else this.finish();});
-   this.audio.addEventListener("error",()=>{if(this.playing)this.fail();});
+   this.audio.addEventListener("error",()=>{if(this.playing)this.tryAlternative();});
  }
  finish(){this.playing=false;clearTimeout(this.timer);this.removeUnlock?.();this.dispatchEvent(new Event("end-of-media"));}
  fail(){const g=this.generation;clearTimeout(this.timer);this.removeUnlock?.();this.timer=setTimeout(()=>{if(this.playing&&g===this.generation)this.finish();},300);}
  async setSequence(buffer){
-   this.stop();const id=++this.sequenceId;this.audio.removeAttribute("src");if(this.url)URL.revokeObjectURL(this.url);this.url=null;this.duration=0;
-   try{const {blob,duration}=await cachedRender(buffer);if(id!==this.sequenceId)return 0;this.duration=duration*1000;this.url=URL.createObjectURL(blob);this.audio.src=this.url;}
-   catch(e){console.warn("MIDI render failed",e);}
+   this.stop();const id=++this.sequenceId;this.audio.removeAttribute("src");if(this.url)URL.revokeObjectURL(this.url);this.url=null;this.wavBlob=null;this.alternative=false;this.duration=0;
+   try{const {blob,duration}=await cachedRender(buffer);if(id!==this.sequenceId)return 0;this.duration=duration*1000;this.wavBlob=blob;this.alternative=false;this.url=URL.createObjectURL(blob);this.audio.src=this.url;audioLog("MIDI WAV ready "+Math.round(duration)+"s");}
+   catch(e){audioLog("MIDI render failed: "+e);console.warn("MIDI render failed",e);}
    return this.duration;
+ }
+ async tryAlternative(){
+   if(this.alternative||!this.wavBlob){this.fail();return;}
+   this.alternative=true;const g=this.generation;audioLog("MIDI WAV rejected; trying AAC/MP4");
+   let timer;
+   try{
+     const data=await Promise.race([this.wavBlob.arrayBuffer().then(transcode),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error("conversion timeout")),12000);})]);
+     if(g!==this.generation||!this.playing)return;
+     if(!data)throw Error("conversion returned no audio");
+     const old=this.url;this.url=URL.createObjectURL(new Blob([data],{type:"audio/mp4"}));this.audio.src=this.url;if(old)URL.revokeObjectURL(old);
+     audioLog("MIDI MP4 fallback loaded");this.start();
+   }catch(e){audioLog("MIDI conversion failed: "+e);if(g===this.generation)this.fail();}finally{clearTimeout(timer);}
  }
  start(){
    const g=this.generation;clearTimeout(this.timer);if(!this.url){this.fail();return;}
    let promise;try{promise=this.audio.play();}catch(e){this.fail();return;}
    Promise.resolve(promise).catch(e=>{
      if(!this.playing||g!==this.generation)return;
-     if(e?.name!=="NotAllowedError"){this.fail();return;}
+     audioLog("MIDI play rejected: "+e);if(e?.name!=="NotAllowedError"){this.tryAlternative();return;}
      this.removeUnlock?.();
-     const events=["keydown","pointerdown","touchend","click"];
-     const retry=()=>{this.removeUnlock?.();if(this.playing&&g===this.generation)this.start();};
-     this.removeUnlock=()=>{for(const k of events)document.removeEventListener(k,retry,true);this.removeUnlock=null;};
-     for(const k of events)document.addEventListener(k,retry,true);
+     this.removeUnlock=onKeypad(()=>{this.removeUnlock=null;if(this.playing&&g===this.generation)this.start();});
    });
  }
  play(){this.playing=true;this.left=this.times;this.generation++;this.start();}
@@ -69,5 +80,5 @@ export class NativeMidiPlayer extends EventTarget{
  get volume(){return this.audio.volume;}
  set volume(v){try{this.audio.volume=Math.min(1,Math.max(0,Number(v)||0));}catch(e){}}
  shortEvent(){}
- close(){this.sequenceId++;this.stop();this.audio.removeAttribute("src");if(this.url)URL.revokeObjectURL(this.url);this.url=null;}
+ close(){this.sequenceId++;this.stop();this.audio.removeAttribute("src");if(this.url)URL.revokeObjectURL(this.url);this.url=null;this.wavBlob=null;this.audio.remove();}
 }
