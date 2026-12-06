@@ -9,6 +9,7 @@
   if (games === null) games = [];  /* no scan on startup: the Java engine only loads when you add or play a game */
   var $ = function (s) { return document.querySelector(s); };
   var app = $('#app'), title = $('#title'), L = $('#softkey-left'), R = $('#softkey-right');
+  var testAudio=null,testURL=null,testStatus='Select a test and listen.',testGeneration=0;
   var view = 'home', sel = 0, rows = [], touched = false, depth = 0, pending = null;
   /* Leave this page without piling up history: unwind our own entries, then replace, so Exit/RSK on Home closes the app. */
   function nav(u) {
@@ -38,6 +39,17 @@
     var m = prefs.touch === 'on' || (prefs.touch === 'auto' && touched);
     nav('run.html?app=' + encodeURIComponent(g.id) + (m ? '&mobile=1' : ''));
   }
+  function stopAudioTest(){testGeneration++;if(testAudio){testAudio.pause();testAudio.remove();testAudio=null;}if(testURL){URL.revokeObjectURL(testURL);testURL=null;}}
+  function test(kind){
+    stopAudioTest();var generation=testGeneration;
+    var el=testAudio=document.createElement('audio');el.preload='auto';el.playsInline=true;el.style.cssText='position:fixed;width:1px;height:1px;opacity:0';document.body.appendChild(el);
+    function status(t){if(generation!==testGeneration)return;testStatus=t;if(view==='audiotest')V.audiotest();}
+    ['playing','ended','error','stalled'].forEach(function(event){el.addEventListener(event,function(){status(kind+': '+event+(event==='error'?' code '+(el.error&&el.error.code):'')+' — '+(event==='playing'?'Can you hear it?':''));});});
+    function play(){if(generation!==testGeneration)return;try{var p=el.play();if(p&&p.catch)p.catch(function(e){status(kind+': '+e.name+' '+e.message+'; select Retry.');});}catch(e){status(kind+': '+e.message);}}
+    if(kind==='MP3'){el.src='audio-test.mp3';play();}
+    else if(kind==='WAV'){el.src='audio-test.wav';play();}
+    else {status('Rendering synthetic MIDI test…');import('./midi-synth.js').then(function(m){var midi=new Uint8Array([77,84,104,100,0,0,0,6,0,0,0,1,0,96,77,84,114,107,0,0,0,12,0,144,69,100,96,128,69,0,0,255,47,0]);var result=m.renderMidi(midi.buffer);if(generation!==testGeneration)return;testURL=URL.createObjectURL(new Blob([result.wav],{type:'audio/wav'}));el.src=testURL;status('MIDI ready. Select Retry to start with keypad.');}).catch(function(e){status('MIDI render error: '+e.message);});}
+  }
   var V = {
     home: function () {
       var it = [{ h: 'Apps (' + games.length + ')' }];
@@ -58,10 +70,25 @@
         { l: 'Theme', s: prefs.theme, fn: function () { prefs.theme = cycle(['dark', 'light', 'green'], prefs.theme); save(); theme(); V.settings(); } },
         { l: 'Touch keypad in apps', s: prefs.touch, fn: function () { prefs.touch = cycle(['auto', 'on', 'off'], prefs.touch); save(); V.settings(); } },
         { l: 'Sound in apps', s: soundOn() ? 'on (native audio)' : 'off', fn: function () { try { localStorage.setItem('j2me.sound.v2', soundOn() ? 'off' : 'on'); } catch (e) {} V.settings(); } },
+        { l: 'Test audio', s: 'MP3, WAV, MIDI and playback logs', fn: function () { go('audiotest'); } },
         { l: 'Refresh library', s: 'Rescan (loads Java engine)', fn: function () { try { localStorage.removeItem(KG); sessionStorage.removeItem('j2me.sync'); } catch (e) {} nav('manage.html?sync=1'); } },
         { l: 'Test network', s: 'Check the online relay', fn: function () { go('nettest'); } },
         { l: 'Network log', s: 'Last requests from apps', fn: function () { go('netlog'); } }
       ], true); keys('Select', 'Back');
+    },
+    audiotest: function(){
+      var logs=[];try{logs=JSON.parse(localStorage.getItem('j2me.audio.log')||'[]');}catch(e){}
+      draw('Test Audio',[
+        {l:'Play HTTPS MP3',fn:function(){test('MP3');}},
+        {l:'Play HTTPS WAV',fn:function(){test('WAV');}},
+        {l:'Prepare MIDI test',fn:function(){test('MIDI');}},
+        {l:'Retry prepared audio',fn:function(){if(testAudio){try{var p=testAudio.play();if(p&&p.catch)p.catch(function(e){testStatus=e.name+': '+e.message;V.audiotest();});}catch(e){testStatus=e.message;V.audiotest();}}}},
+        {l:'Stop',fn:function(){stopAudioTest();testStatus='Stopped';V.audiotest();}},
+        {t:esc(testStatus)},
+        {h:'Game audio log'},
+        {t:logs.length?logs.slice().reverse().map(esc).join('<br>'):'No game audio events yet.'},
+        {l:'Clear audio log',fn:function(){try{localStorage.removeItem('j2me.audio.log');}catch(e){}V.audiotest();}}
+      ],true);keys('Select','Back');
     },
     help: function () {
       draw('Help', [{ t: '<b>Add apps</b>Menu, then Add apps. Pick one or more .jar files; they stay in this device\'s browser storage.' +
@@ -72,7 +99,7 @@
         '<b>Network</b>Apps can go online (web requests only) when CloudJava is hosted with its relay, for example on Vercel. Raw sockets are not supported.' +
         '<b>Install CloudJava</b>Use your browser\'s Install app option (Android, desktop) or Share, then Add to Home Screen (iPhone, iPad).' +
         '<b>Exit</b>On the home screen the right key (Exit) closes CloudJava.' +
-        '<b>Sound</b>Off by default: CloudPhone cannot play it and sound made the screen hang with "video loading". Turn it on in Settings on devices that play sound.' +
+        '<b>Sound</b>Sound is enabled by default. Settings > Test audio can help diagnose playback problems.' +
         '<b>Loading</b>The first start of the Java engine needs internet and can take a minute.' +
         '<b>Scroll</b>Use Up/Down or swipe.' }]); keys('', 'Back');
     },
@@ -101,6 +128,7 @@
   function go(v, replace) { sel = 0; if (v !== view && !replace) { depth++; history.pushState({ v: v, d: depth }, '', '#' + v); } view = v; V[v](); }
   window.addEventListener('popstate', function (e) {
     if (pending) { location.replace(pending); return; }
+    if(view==='audiotest')stopAudioTest();
     sel = 0; depth = (e.state && e.state.d) || 0; view = (e.state && e.state.v) || 'home'; V[view]();
   });
   function pickRow() { if (rows[sel]) rows[sel].fn(); }
@@ -108,7 +136,7 @@
 
   app.addEventListener('pointerdown', function (e) { touched = e.pointerType === 'touch'; });
   app.addEventListener('click', function (e) { var it = e.target.closest('.item'); if (it) { sel = +it.getAttribute('data-i'); pickRow(); } });
-  L.addEventListener('click', function () { if (view === 'home') go('menu'); else if (view === 'menu' || view === 'settings' || view === 'netlog') pickRow(); });
+  L.addEventListener('click', function () { if (view === 'home') go('menu'); else if (view === 'menu' || view === 'settings' || view === 'netlog' || view === 'audiotest') pickRow(); });
   R.addEventListener('click', function () { if (view === 'home') exitApp(); else history.back(); });
   window.addEventListener('keydown', function (e) {
     if (e.key === 'Escape') { e.preventDefault(); L.click(); }
