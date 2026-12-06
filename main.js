@@ -1,3 +1,4 @@
+import { NativeMidiPlayer } from "./native-midi.js";
 import { LibMedia, soundOn, makeSilentMidi, cloudPhone, detectAudio } from "./libmedia.js";
 import { httpBridgeNatives } from "./libhttpbridge.js";
 import { LibMidi, createUnlockingAudioContext } from "./libmidi.js";
@@ -268,7 +269,7 @@ async function init() {
     });
 
     await detectAudio();
-    window.libmidi = { midiPlayer: makeSilentMidi(), async init() {} };
+    window.libmidi = { midiPlayer: soundOn() ? new NativeMidiPlayer() : makeSilentMidi(), async init() {} };
     if (soundOn() && !cloudPhone() && typeof AudioContext !== 'undefined' && typeof AudioWorkletNode !== 'undefined') {
         let context;
         try {
