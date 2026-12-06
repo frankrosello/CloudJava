@@ -1,4 +1,4 @@
-import { LibMedia, soundOn, makeSilentMidi } from "./libmedia.js";
+import { LibMedia, soundOn, makeSilentMidi, cloudPhone, detectAudio } from "./libmedia.js";
 import { httpBridgeNatives } from "./libhttpbridge.js";
 import { LibMidi, createUnlockingAudioContext } from "./libmidi.js";
 import { codeMap, KeyRepeatManager } from "./key.js";
@@ -267,11 +267,23 @@ async function init() {
         window.cpTap && window.cpTap('F2');
     });
 
-    if (soundOn()) {
-        window.libmidi = new LibMidi(createUnlockingAudioContext());
-        await window.libmidi.init();
-    } else {
-        window.libmidi = { midiPlayer: makeSilentMidi(), async init() {} };
+    await detectAudio();
+    window.libmidi = { midiPlayer: makeSilentMidi(), async init() {} };
+    if (soundOn() && !cloudPhone() && typeof AudioContext !== 'undefined' && typeof AudioWorkletNode !== 'undefined') {
+        let context;
+        try {
+            context = createUnlockingAudioContext();
+            const midi = new LibMidi(context);
+            let timer;
+            try {
+                await Promise.race([midi.init(), new Promise((_,reject) => { timer = setTimeout(() => reject(new Error("MIDI initialization timeout")), 6000); })]);
+            } finally { clearTimeout(timer); }
+            if (context.audioWorklet && midi.midiPlayer) window.libmidi = midi;
+            else throw new Error("MIDI unavailable");
+        } catch (e) {
+            console.warn("MIDI disabled:", e);
+            if (context) context.close().catch(() => {});
+        }
     }
     window.libmidi.midiPlayer.addEventListener('end-of-media', e => {
         window.evtQueue.queueEvent({kind: 'player-eom', player: e.target});
