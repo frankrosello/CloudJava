@@ -1,3 +1,4 @@
+import {audioLog,watchAudio,onKeypad,attachAudio} from "./audio-diagnostics.js";
 import { transcode } from "./transcode.js"
 
 /* CloudPhone supports native HTMLAudioElement and Blob URLs, not Web Audio. */
@@ -5,9 +6,9 @@ export const cloudPhone = () => typeof navigator.hasFeature === 'function' || !!
 let audioSupported = true;
 export async function detectAudio() {
     if (typeof navigator.hasFeature !== 'function') return;
-    try { audioSupported = (await Promise.race([navigator.hasFeature('AudioPlay'), new Promise(resolve => setTimeout(() => resolve(true), 1500))])) !== false; } catch (_) {}
+    try { const capability = await Promise.race([navigator.hasFeature('AudioPlay'), new Promise(resolve => setTimeout(() => resolve('timeout'), 700))]); audioLog('AudioPlay capability: '+capability); } catch (_) {}
 }
-export const soundOn = () => { try { return audioSupported && localStorage.getItem('j2me.sound.v2') !== 'off'; } catch (e) { return false; } };
+export const soundOn = () => { try { return localStorage.getItem('j2me.sound.v2') !== 'off'; } catch (e) { return false; } };
 function deadline(p, ms) {
     let timer;
     return Promise.race([p, new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('Media timeout')), ms); })]).finally(() => clearTimeout(timer));
@@ -127,7 +128,7 @@ export class MediaPlayer extends EventTarget {
         }
         this.mediaElement.controls = true;
         // Hide video element by default (only audio will be played).
-        this.mediaElement.style.display = "none";
+        if(this.nativeAudio && !this.silent){attachAudio(this.mediaElement);watchAudio(this.mediaElement,'Sample');}else this.mediaElement.style.display = "none";
 
         // Listen for media ending to dispatch an event.
         this.mediaElement.addEventListener("playing", () => {
@@ -167,9 +168,9 @@ export class MediaPlayer extends EventTarget {
     // rather than throwing through the Java bridge or waiting indefinitely.
     fallback(reason) {
         if (this.closed || this.silent) return;
-        console.warn("Audio fallback", reason);
+        audioLog("Sample fallback: "+reason);console.warn("Audio fallback", reason);this.cancelUnlock?.();
         const old = this.mediaElement;
-        try { old.pause(); old.removeAttribute("src"); old.load(); } catch (_) {}
+        try { old.pause(); old.removeAttribute("src"); old.load(); } catch (_) {} old.remove?.();
         if (this.objectUrl) URL.revokeObjectURL(this.objectUrl);
         this.objectUrl = null;
         this.constructor._finalizer?.unregister(this);
@@ -189,7 +190,7 @@ export class MediaPlayer extends EventTarget {
             const aliases = {"audio/mp3":"audio/mpeg","audio/x-wav":"audio/wav","audio/wave":"audio/wav","audio/x-mpeg":"audio/mpeg","audio/mpeg3":"audio/mpeg"};
             const mime = aliases[type] || (mp3Types.includes(type) ? "audio/mpeg" : type);
             let blob;
-            if (mime.startsWith("audio/") && this.mediaElement.canPlayType(mime)) {
+            if (mime.startsWith("audio/") && (this.nativeAudio ? /^(audio\/(mpeg|wav|mp4|aac|ogg|opus))$/.test(mime) : this.mediaElement.canPlayType(mime))) {
                 blob = new Blob([buffer], {type:mime});
             } else {
                 const transcoded = await deadline(transcode(buffer.slice(0)), 12000);
@@ -200,6 +201,12 @@ export class MediaPlayer extends EventTarget {
             if (this.objectUrl) URL.revokeObjectURL(this.objectUrl);
             this.constructor._finalizer?.unregister(this);
             const el = this.mediaElement;
+            if(this.nativeAudio){
+                this.objectUrl=URL.createObjectURL(blob);
+                this.constructor._finalizer?.register(this,this.objectUrl,this);
+                el.src=this.objectUrl;audioLog("Sample loaded "+blob.type+" "+blob.size+" bytes (no metadata wait)");
+                return !this.closed;
+            }
             let cleanup;
             const ready = new Promise((resolve,reject) => {
                 const loaded = () => resolve(true);
@@ -220,6 +227,7 @@ export class MediaPlayer extends EventTarget {
     }
 
     maybeSetupFrameDisplay() {
+        if(this.nativeAudio || this.silent)return;
         const isPlaying = !this.mediaElement.paused && this.mediaElement.readyState > 2;
         if (!this.nativeAudio && !this.silent && isPlaying && this.videoCtx) {
             this._drawVideoFrame();
@@ -278,6 +286,9 @@ export class MediaPlayer extends EventTarget {
             await deadline(Promise.resolve(this.mediaElement.play()), 5000);
         } catch (e) {
             if (this.closed) return;
+            if (e.name === "NotAllowedError" && this.nativeAudio) {
+                audioLog("Sample awaiting keypad activation");this.cancelUnlock?.();this.cancelUnlock=onKeypad(()=>{this.cancelUnlock=null;if(!this.closed)this.play();});return;
+            }
             if (e.name === "NotAllowedError") {
                 try {
                     this.mediaElement.muted = true;
@@ -292,7 +303,7 @@ export class MediaPlayer extends EventTarget {
     }
 
     pause() {
-        this.mediaElement.pause();
+        this.cancelUnlock?.();this.cancelUnlock=null;this.mediaElement.pause();
     }
 
     stop() {
@@ -351,8 +362,8 @@ export class MediaPlayer extends EventTarget {
 
     close() {
         this.closed = true;
-        this.stopFrameDisplay();
-        try { this.mediaElement.pause(); this.mediaElement.removeAttribute?.("src"); this.mediaElement.load?.(); } catch (_) {}
+        this.cancelUnlock?.();this.stopFrameDisplay();
+        try { this.mediaElement.pause(); this.mediaElement.removeAttribute?.("src"); this.mediaElement.load?.(); } catch (_) {} this.mediaElement.remove?.();
         if (this.objectUrl) URL.revokeObjectURL(this.objectUrl);
         this.objectUrl = null;
         this.constructor._finalizer?.unregister(this);
